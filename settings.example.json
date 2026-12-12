@@ -1,0 +1,12 @@
+{
+  "transport": "telegram",
+  "token": "ضع-التوكن-هنا",
+
+  "pos_db": "C:\\Users\\اسم-اليوزر\\lab-pos\\lab_pos.db",
+  "inventory_db": "C:\\Users\\اسم-اليوزر\\lab-inventory\\inventory.db",
+
+  "data_dir": "data",
+  "currency": "ج.م",
+  "default_reminder_hour": 9,
+  "allowed_user_ids": []
+}
