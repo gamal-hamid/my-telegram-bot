@@ -62,7 +62,7 @@ def fresh_cfg():
         "morning_report_time": "08:00",
         "pos_db": os.path.join(tmp, "lab_pos.db"),
         "inventory_db": os.path.join(tmp, "inventory.db"),
-        "allowed_user_ids": [],
+        "allowed_user_ids": [0],
     }
 
 
@@ -396,8 +396,8 @@ def test_bot_dispatch():
     bot.handle_text(0, 0, "كام فاتورة النهاردة؟")
     check("سؤال عن المعمل", "فاتورة" in captured[-1], captured[-1])
 
-    bot.handle_text(777, 999, "/id")
-    check("/id بيرد بالرقم", "999" in captured[-1] and "777" in captured[-1], captured[-1])
+    bot.handle_incoming(Incoming(777, 0, kind="text", text="/id"))
+    check("/id بيرد بالرقم", "رقم الشات: 777" in captured[-1], captured[-1])
 
     bot.handle_text(0, 0, "/mine")
     check("الأمر الفاضي بيرد إنه فاضي", "لسه فاضي" in captured[-1], captured[-1])
@@ -409,12 +409,34 @@ def test_bot_dispatch():
     bot.handle_incoming(Incoming(0, 0, kind="photo", file_id="big"))
     check("الصورة بتتحفظ", "حفظت الصورة" in captured[-1], captured[-1])
 
-    # لو حد مش مسموح
+    # ---------------------------------------------------------- الباب
+    # 1) ليستة فاضية = البوت مقفول، مش مفتوح للكل
+    closed = fresh_cfg()
+    closed["allowed_user_ids"] = []
+    build_pos_db(closed["pos_db"])
+    bot3, captured3 = make_bot(closed)
+    bot3.handle_incoming(Incoming(999, 999, kind="text", text="كام فاتورة النهاردة؟"))
+    check("البوت مقفول افتراضيًا: الغريب بيترفض", len(captured3) == 1, captured3)
+    check("وبيردله برقمه", "999" in captured3[-1], captured3[-1])
+    check("وبيقوله يحطه فين", "allowed_user_ids" in captured3[-1], captured3[-1])
+    check("ومش بيوصله أي حاجة عن المعمل", "فاتورة" not in captured3[-1], captured3[-1])
+
+    before = len(cmd_files.load(closed))
+    bot3.handle_incoming(Incoming(999, 999, kind="photo", file_id="secret-photo"))
+    check("ومش بيحفظله صورة", len(cmd_files.load(closed)) == before, cmd_files.load(closed))
+
+    bot3.handle_incoming(Incoming(999, 999, kind="text", text="/files"))
+    check("ومش بيوريه ملفات محفوظة", "الملفات المحفوظة" not in captured3[-1], captured3[-1])
+
+    # 2) ليستة متظبطة: اللي فيها بيدخل، وغيرهم بيترفض بسطر قصير
     locked = fresh_cfg()
     locked["allowed_user_ids"] = [12345]
-    bot2, captured2 = make_bot(locked)
-    bot2.handle_text(0, 999, "ضيف مهمة حاجة بكرة")
-    check("البوت بيرفض حساب مش مسموح", captured2 == [], captured2)
+    bot4, captured4 = make_bot(locked)
+    bot4.handle_incoming(Incoming(12345, 12345, kind="text", text="/start"))
+    check("اللي رقمه في الليستة بيدخل", "أهلاً" in captured4[-1], captured4[-1])
+    bot4.handle_incoming(Incoming(999, 999, kind="text", text="/start"))
+    check("وغيرهم بيترفض", "مش متاح" in captured4[-1], captured4[-1])
+    check("من غير ما نقول رقمه", "رقمك" not in captured4[-1], captured4[-1])
 
 
 def main():

@@ -70,11 +70,33 @@ class Bot:
 
     # ---------------------------------------------------------------- أمان
     def allowed(self, user_id):
-        """لو حطيت أرقام في allowed_user_ids، البوت بيرد عليهم بس."""
+        """مين مسموح يكلم البوت؟
+
+        البوت **مقفول افتراضيًا**: ليستة فاضية معناها مفيش حد مسموح، مش الكل مسموح.
+        ليه؟ لأن البوت بيقرا قاعدة بيانات المعمل ويبعت ملفات محفوظة،
+        فمينفعش أي حد يلاقيه شغال على شبكة وياخد منه حاجة.
+
+        عشان تفتحه لنفسك: ابعتله أول رسالة، هيرد عليك برقمك، وحطه في
+        allowed_user_ids في settings.json وشغّله تاني.
+        """
+        allowed = {str(x) for x in (self.cfg.get("allowed_user_ids") or [])}
+        if user_id is None:
+            return False
+        return str(user_id) in allowed
+
+    def access_message(self, user_id):
+        """الرد على أي حد مش مسموح.
+
+        لو الليستة فاضية (يعني البوت لسه مقفول)، بنقوله رقمه وازاي يعرّف نفسه،
+        من غير ما يوصله أي حاجة تانية. ولو الليستة متظبطة، بنرفضه بسطر قصير.
+        """
         allowed = self.cfg.get("allowed_user_ids") or []
         if not allowed:
-            return True
-        return str(user_id) in {str(x) for x in allowed}
+            return (
+                f"البوت مقفول. رقمك في تليجرام: {user_id} — حطّه في settings.json "
+                f'كده: "allowed_user_ids": [{user_id}] وبعدين شغّل البوت تاني.'
+            )
+        return "البوت ده مش متاح للحساب ده."
 
     def reply(self, chat_id, text):
         if not text:
@@ -89,7 +111,8 @@ class Bot:
         if incoming.chat_id is None:
             return
         if not self.allowed(incoming.user_id):
-            log(f"رسالة من حساب مش مسموح: {incoming.user_id}")
+            log(f"رفضت رسالة من حساب مش مسموح: {incoming.user_id}")
+            self.reply(incoming.chat_id, self.access_message(incoming.user_id))
             return
 
         if incoming.kind == "text":
@@ -109,7 +132,8 @@ class Bot:
 
     def handle_text(self, chat_id, user_id, text):
         if not self.allowed(user_id):
-            log(f"رسالة من حساب مش مسموح: {user_id}")
+            # في التشغيل العادي الرد بيتبعت من handle_incoming
+            log(f"رفضت رسالة من حساب مش مسموح: {user_id}")
             return
         norm = arabic.normalize(text)
         low = norm.lower()
@@ -188,6 +212,11 @@ def dry_run(cfg):
     بنستخدم ConsoleTransport بدل تليجرام، والردود بتتطبع على الشاشة.
     لاحظ إن الأوامر نفسها مش عارفة الفرق — ودي فايدة فصل الوصلة.
     """
+    # في وضع التجربة انت اللي بتكتب، فبنعتبر رقم 0 مسموح.
+    # ده في التجربة بس — التشغيل الحقيقي بيفضل مقفول لحد ما تحط رقمك.
+    if not cfg.get("allowed_user_ids"):
+        cfg["allowed_user_ids"] = [0]
+
     transport = ConsoleTransport(log=log)
     bot = Bot(cfg, transport)
     log("وضع التجربة: اكتب أي رسالة واضغط Enter، وشوف البوت كان هيرد بإيه.")
@@ -222,7 +251,7 @@ def build_transport(cfg):
         )
     if name == "telegram":
         token = (cfg.get("token") or "").strip()
-        if not token or "ضع" in token:
+        if not token or "ضع" in token or token.upper().startswith("PUT"):
             raise SystemExit(
                 "مفيش توكن في settings.json. هاته من BotFather وحطه في الخانة token."
             )
