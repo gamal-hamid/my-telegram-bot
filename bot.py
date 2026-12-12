@@ -26,13 +26,13 @@ import arabic
 import cmd_files
 import cmd_lab
 import cmd_mine
-import cmd_reminders
+import cmd_tasks
 import config
 from telegram_transport import TelegramTransport
 from transport import ConsoleTransport, TransportError
 
 # الأوامر بالترتيب: أول واحد يفهم الرسالة هو اللي بيرد
-MODULES = [cmd_reminders, cmd_lab, cmd_mine]
+MODULES = [cmd_tasks, cmd_lab, cmd_mine]
 
 # الوصلات المتاحة. لو جبنا واتساب بعدين، بنضيف سطر هنا وخلاص.
 TRANSPORTS = {
@@ -47,8 +47,8 @@ WELCOME = (
 
 HELP_TEXT = (
     "أقدر أعمل 4 حاجات:\n\n"
-    "1) تذكيرات\n"
-    f"{cmd_reminders.HELP}\n\n"
+    "1) تنظيم شغلك\n"
+    f"{cmd_tasks.HELP}\n\n"
     "2) أسئلة عن المعمل\n"
     f"{cmd_lab.HELP}\n\n"
     "3) ملفات\n"
@@ -117,12 +117,6 @@ class Bot:
             return self.reply(chat_id, WELCOME)
         if low.startswith("/help") or norm in ("مساعده", "مساعدة"):
             return self.reply(chat_id, HELP_TEXT)
-        if low.startswith("/reminders") or norm in ("تذكيراتي", "التذكيرات"):
-            return self.reply(chat_id, cmd_reminders.list_text(self.cfg, chat_id))
-        if low.startswith("/cancel"):
-            parts = text.split(maxsplit=1)
-            number = parts[1] if len(parts) > 1 else ""
-            return self.reply(chat_id, cmd_reminders.cancel(self.cfg, chat_id, number))
         if low.startswith("/files"):
             return self.reply(chat_id, cmd_files.list_text(self.cfg))
         if low.startswith("/send"):
@@ -144,14 +138,17 @@ class Bot:
 
 
 # -------------------------------------------------------------------- الخلفية
-def reminder_worker(bot, stop_event):
-    """خيط في الخلفية بيمر كل 20 ثانية يشوف فيه تذكير وقته جه."""
-    while not stop_event.wait(20):
+def background_worker(bot, stop_event):
+    """خيط في الخلفية بيمر كل 30 ثانية: تنبيهات المواعيد + رسالة الصبح.
+
+    ليه في الخلفية؟ عشان البوت مش بيستنى رسالة منك عشان يفتكر المواعيد،
+    بيفضل صاحي في الخلفية ويشوف الساعة.
+    """
+    while not stop_event.wait(30):
         try:
-            for item in cmd_reminders.fire_due(bot):
-                log(f"اتبعت تذكير: {item['text'] or '(من غير نص)'}")
+            cmd_tasks.tick(bot)
         except Exception:
-            log("خطأ في التذكيرات:\n" + traceback.format_exc())
+            log("خطأ في التنبيهات:\n" + traceback.format_exc())
 
 
 def poll(bot, poll_timeout=30):
@@ -263,12 +260,14 @@ def main(argv=None):
     bot = Bot(cfg, transport)
     stop_event = threading.Event()
     threading.Thread(
-        target=reminder_worker, args=(bot, stop_event), daemon=True
+        target=background_worker, args=(bot, stop_event), daemon=True
     ).start()
 
-    # لو فيه تذكيرات فاتت والبوت كان مقفول، تتبعت أول ما يفتح
-    for item in cmd_reminders.fire_due(bot):
-        log(f"اتبعت تذكير فايت: {item['text'] or '(من غير نص)'}")
+    # أول ما يفتح: لو فيه تنبيهات فاتت أو رسالة صبح لسه ما اتبعتتش، تتبعت
+    try:
+        cmd_tasks.tick(bot)
+    except Exception:
+        log("خطأ في أول تشغيل:\n" + traceback.format_exc())
 
     try:
         poll(bot)

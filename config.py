@@ -22,7 +22,7 @@ DEFAULTS = {
     "inventory_db": "",
     "data_dir": "data",
     "currency": "ج.م",
-    "default_reminder_hour": 9,
+    "morning_report_time": "08:00",
     "allowed_user_ids": [],
 }
 

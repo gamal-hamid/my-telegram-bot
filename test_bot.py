@@ -21,7 +21,7 @@ import bot as bot_module
 import cmd_files
 import cmd_lab
 import cmd_mine
-import cmd_reminders
+import cmd_tasks
 from transport import ConsoleTransport, Incoming
 
 PASSED = 0
@@ -30,6 +30,7 @@ FAILED = []
 # وقت ثابت للاختبار: السبت 12/12/2026 الساعة 11 الصبح
 NOW = datetime(2026, 12, 12, 11, 0)
 TODAY = NOW.strftime("%Y-%m-%d")
+TOMORROW = (NOW + timedelta(days=1)).strftime("%Y-%m-%d")
 
 
 def check(name, condition, detail=""):
@@ -54,10 +55,11 @@ def fresh_cfg():
     data_dir = os.path.join(tmp, "data")
     os.makedirs(data_dir, exist_ok=True)
     return {
+        "transport": "telegram",
         "token": "",
         "data_dir": data_dir,
         "currency": "ج.م",
-        "default_reminder_hour": 9,
+        "morning_report_time": "08:00",
         "pos_db": os.path.join(tmp, "lab_pos.db"),
         "inventory_db": os.path.join(tmp, "inventory.db"),
         "allowed_user_ids": [],
@@ -152,66 +154,156 @@ def test_time_parsing():
     print("\n2) فهم الوقت من الكلام")
 
     cases = [
-        ("فكرني بكرة 10", datetime(2026, 12, 13, 10, 0)),
-        ("فكرني بكرة", datetime(2026, 12, 13, 9, 0)),
-        ("فكرني بعد ساعتين", datetime(2026, 12, 12, 13, 0)),
-        ("فكرني بعد نص ساعة", datetime(2026, 12, 12, 11, 30)),
-        ("فكرني بعد ٣٠ دقيقة", datetime(2026, 12, 12, 11, 30)),
-        ("فكرني بعد ساعة ونص", datetime(2026, 12, 12, 12, 30)),
-        ("فكرني الساعة 5 العصر", datetime(2026, 12, 12, 17, 0)),
-        ("فكرني الساعة 5", datetime(2026, 12, 12, 17, 0)),
-        ("فكرني الساعة 9 الصبح", datetime(2026, 12, 13, 9, 0)),
-        ("فكرني الجمعة الجاية", datetime(2026, 12, 18, 9, 0)),
-        ("فكرني بعد بكرة الساعة 8 بالليل", datetime(2026, 12, 14, 20, 0)),
-        ("فكرني الساعة 5 ونص", datetime(2026, 12, 12, 17, 30)),
+        ("بكرة 10", datetime(2026, 12, 13, 10, 0)),
+        ("بكرة", datetime(2026, 12, 13, 9, 0)),
+        ("بعد ساعتين", datetime(2026, 12, 12, 13, 0)),
+        ("بعد نص ساعة", datetime(2026, 12, 12, 11, 30)),
+        ("بعد ٣٠ دقيقة", datetime(2026, 12, 12, 11, 30)),
+        ("بعد ساعة ونص", datetime(2026, 12, 12, 12, 30)),
+        ("الساعة 5 العصر", datetime(2026, 12, 12, 17, 0)),
+        ("الساعة 5", datetime(2026, 12, 12, 17, 0)),
+        ("الساعة 9 الصبح", datetime(2026, 12, 13, 9, 0)),
+        ("الجمعة الجاية", datetime(2026, 12, 18, 9, 0)),
+        ("بعد بكرة الساعة 8 بالليل", datetime(2026, 12, 14, 20, 0)),
+        ("الساعة 5 ونص", datetime(2026, 12, 12, 17, 30)),
     ]
     for text, want in cases:
         got, _ = arabic.parse_when(text, NOW)
         eq(text, got, want)
 
-    got, why = arabic.parse_when("فكرني بقى", NOW)
+    got, why = arabic.parse_when("بقى", NOW)
     check("من غير وقت بيرجع سبب", got is None and why, f"got={got} why={why}")
     eq("الوقت بيتكتب بالعربي", arabic.format_when(datetime(2026, 12, 13, 10, 0), NOW), "بكرة الساعة 10:00 صباحًا")
 
 
-def test_reminders():
-    print("\n3) التذكيرات (وبتقعد موجودة بعد ما البوت يقفل)")
+def test_tasks_add():
+    print("\n3) تنظيم الشغل: إضافة مهام وخطوات")
+    cfg = fresh_cfg()
+
+    reply = cmd_tasks.add_task_reply(cfg, 0, "ضيف مهمة مراجعة المخزون بكرة 10", now=NOW)
+    check("المهمة اتضافت", "#1" in reply and "مراجعة المخزون" in reply, reply)
+
+    con = cmd_tasks.connect(cfg)
+    task = con.execute("SELECT * FROM tasks WHERE id = 1").fetchone()
+    con.close()
+    eq("العنوان نضيف من كلمات الوقت", task["title"], "مراجعة المخزون")
+    eq("اليوم اتحدد", task["day"], TOMORROW)
+    eq("الوقت اتحدد", task["due_time"], "10:00")
+    eq("البوت مبيخترعش خطوات لوحده", len(cmd_tasks._steps_of(cfg, 1)), 0)
+
+    reply = cmd_tasks.add_task_reply(cfg, 0, "ضيف مهمة الاتصال بالمورد بكرة", now=NOW)
+    check("مهمة من غير وقت", "#2" in reply, reply)
+    con = cmd_tasks.connect(cfg)
+    task2 = con.execute("SELECT * FROM tasks WHERE id = 2").fetchone()
+    con.close()
+    eq("اليوم بس من غير وقت", (task2["day"], task2["due_time"]), (TOMORROW, None))
+
+    reply = cmd_tasks.add_step_reply(cfg, 0, "ضيف خطوة لمهمة 1 اتصل بالمورد", now=NOW)
+    check("الخطوة اتضافت", "الخطوة 1" in reply and "اتصل بالمورد" in reply, reply)
+
+    reply = cmd_tasks.add_step_reply(cfg, 0, "ضيف خطوة لمهمة 1 راجع الأصناف", now=NOW)
+    check("خطوة تانية", "الخطوة 2" in reply, reply)
+
+    reply = cmd_tasks.add_step_reply(cfg, 0, "ضيف خطوة اتصل بالمعمل", now=NOW)
+    check("من غير رقم مهمة بيروح لآخر مهمة مفتوحة", "#2" in reply, reply)
+
+    reply = cmd_tasks.steps_text(cfg, "خطوات مهمة 1")
+    check("عرض الخطوات", "☐ 1. اتصل بالمورد" in reply and "☐ 2. راجع الأصناف" in reply, reply)
+
+    check("مهمة مش موجودة", "مفيش مهمة" in cmd_tasks.steps_text(cfg, "خطوات مهمة 99"))
+
+    # البيانات بتفضل بعد إعادة التشغيل (كل نداء بيفتح القاعدة من جديد)
+    check("قاعدة SQLite موجودة على القرص", os.path.exists(cmd_tasks.db_path(cfg)))
+    con = cmd_tasks.connect(cfg)
+    count = con.execute("SELECT COUNT(*) AS c FROM tasks").fetchone()["c"]
+    con.close()
+    eq("المهام لسه موجودة بعد إعادة الفتح", count, 2)
+
+
+def test_tasks_lists():
+    print("\n4) تنظيم الشغل: اليوم والأسبوع والإنجاز والتأجيل")
+    cfg = fresh_cfg()
+
+    cmd_tasks.add_task_reply(cfg, 0, "ضيف مهمة مراجعة المخزون النهاردة 10", now=NOW)
+    cmd_tasks.add_task_reply(cfg, 0, "ضيف مهمة الاتصال بالمورد بكرة", now=NOW)
+    cmd_tasks.add_task_reply(cfg, 0, "ضيف مهمة تجهيز تقرير", now=NOW)
+    cmd_tasks.add_step_reply(cfg, 0, "ضيف خطوة لمهمة 1 راجع الأصناف", now=NOW)
+    cmd_tasks.add_step_reply(cfg, 0, "ضيف خطوة لمهمة 1 اطلب الناقص", now=NOW)
+
+    today = cmd_tasks.today_text(cfg, now=NOW)
+    check("شغلي النهاردة فيه مهمة النهاردة", "#1 مراجعة المخزون — 10:00" in today, today)
+    check("وفيها خطواتها", "☐ 1. راجع الأصناف" in today, today)
+    check("ومش فيه مهام بكرة", "#2" not in today, today)
+    check("والعنوان فيه اليوم", "السبت 12/12" in today, today)
+
+    week = cmd_tasks.week_text(cfg, now=NOW)
+    check("الأسبوع فيه مهمة بكرة", "#2 الاتصال بالمورد" in week, week)
+    check("وفيه المهام اللي من غير يوم", "من غير يوم" in week and "#3 تجهيز تقرير" in week, week)
+
+    reply = cmd_tasks.done_reply(cfg, "خلصت خطوة 1 في مهمة 1", now=NOW)
+    check("إنجاز خطوة", "خلصت الخطوة 1" in reply, reply)
+    steps = cmd_tasks._steps_of(cfg, 1)
+    eq("الخطوة اتعلّمت خلصت", steps[0]["done"], 1)
+    eq("والتانية لسه", steps[1]["done"], 0)
+
+    reply = cmd_tasks.done_reply(cfg, "خلصت 2", now=NOW)
+    check("إنجاز مهمة كاملة", "المهمة #2 خلصت" in reply, reply)
+    week = cmd_tasks.week_text(cfg, now=NOW)
+    check("المهمة خلصت ومش في الأسبوع", "#2 الاتصال بالمورد" not in week, week)
+
+    reply = cmd_tasks.postpone_reply(cfg, "أجل 1 لبكرة", now=NOW)
+    check("التأجيل", "أجّلت المهمة #1" in reply and "13/12" in reply, reply)
+    con = cmd_tasks.connect(cfg)
+    day = con.execute("SELECT day FROM tasks WHERE id = 1").fetchone()["day"]
+    con.close()
+    eq("اليوم اتغير لبكرة", day, TOMORROW)
+
+    reply = cmd_tasks.add_note_reply(cfg, 0, "ملاحظة: المورد بيجهز الطلب يومين")
+    check("الملاحظة اتسجلت", "سجلتها" in reply, reply)
+    notes = cmd_tasks.notes_text(cfg)
+    check("والملاحظات بتتعرض", "المورد بيجهز الطلب يومين" in notes, notes)
+
+
+def test_tasks_automatic():
+    print("\n5) التنبيهات ورسالة الصبح (من غير ما تسأل)")
+
+    # تنبيه موعد
     cfg = fresh_cfg()
     bot, captured = make_bot(cfg)
+    cmd_tasks.add_task_reply(cfg, 555, "ضيف مهمة فحص الأجهزة النهاردة 10", now=NOW)
+    check("قبل المعاد مفيش تنبيه", cmd_tasks.tick(bot, now=datetime(2026, 12, 12, 9, 59)) == [])
+    sent = cmd_tasks.tick(bot, now=datetime(2026, 12, 12, 10, 5))
+    check("لما المعاد يجي بيتبعت تنبيه", sent and "⏰ وقتها" in captured[-1], captured)
+    check("مش بيتبعت مرتين", cmd_tasks.tick(bot, now=datetime(2026, 12, 12, 10, 30)) == [])
 
-    item, reply = cmd_reminders.add(cfg, 0, "فكرني بعد ساعتين أشوف المخزون", now=NOW)
-    check("التذكير اتضاف", item is not None and "هفكرك" in reply, reply)
-    check("اتحفظ في ملف على القرص", os.path.exists(cmd_reminders.path(cfg)))
-
-    # قراءة جديدة من الملف = نفس اللي بيحصل لما البوت يقفل ويفتح
-    reloaded = cmd_reminders.load(cfg)
-    check("لسه موجود بعد إعادة القراءة (زي إعادة تشغيل البوت)", len(reloaded) == 1)
-    eq("وقت التذكير اتحفظ صح", reloaded[0]["due"], "2026-12-12 13:00:00")
-
-    check("قبل وقته مش بيتبعت", cmd_reminders.fire_due(bot, now=NOW) == [])
-    sent = cmd_reminders.fire_due(bot, now=NOW + timedelta(minutes=121))
-    check("لما وقته يجي بيتبعت مرة واحدة", len(sent) == 1)
-    check("الرسالة فيها نص التذكير", "أشوف المخزون" in captured[-1], captured[-1])
-    check("مش بيتبعت مرتين", cmd_reminders.fire_due(bot, now=NOW + timedelta(hours=6)) == [])
-
-    # تذكير فايت والبوت كان مقفول
-    cmd_reminders.add(cfg, 0, "فكرني بعد ساعة", now=NOW)
-    late = cmd_reminders.fire_due(bot, now=NOW + timedelta(hours=4))
-    check("التذكير الفايت بيتبعت مع تنبيه", len(late) == 1 and "كان المفروض" in captured[-1])
-
-    # الإلغاء
+    # رسالة الصبح
     cfg2 = fresh_cfg()
-    cmd_reminders.add(cfg2, 0, "فكرني بكرة 10", now=NOW)
-    cmd_reminders.add(cfg2, 0, "فكرني بعد ساعتين", now=NOW)
-    eq("عدد التذكيرات", len(cmd_reminders.pending(cfg2, 0)), 2)
-    cancel_reply = cmd_reminders.cancel(cfg2, 0, "1")
-    check("الإلغاء شغال", "شلت التذكير" in cancel_reply, cancel_reply)
-    eq("بعد الإلغاء فضل واحد", len(cmd_reminders.pending(cfg2, 0)), 1)
-    check("قايمة التذكيرات بتتعرض", "بكرة الساعة 10:00 صباحًا" in cmd_reminders.list_text(cfg2, 0, NOW))
+    bot2, captured2 = make_bot(cfg2)
+    cmd_tasks.add_task_reply(cfg2, 555, "ضيف مهمة مراجعة المخزون النهاردة 10", now=NOW)
+    cmd_tasks.touch_chat(cfg2, 555)
+    check("قبل وقت الرسالة مفيش حاجة", cmd_tasks.tick(bot2, now=datetime(2026, 12, 12, 7, 30)) == [])
+    sent = cmd_tasks.tick(bot2, now=datetime(2026, 12, 12, 8, 1))
+    check("رسالة الصبح بتتبعت", sent and "صباح الخير" in captured2[-1], captured2)
+    check("وفيها شغل اليوم", "مراجعة المخزون" in captured2[-1], captured2[-1])
+    before = len(captured2)
+    cmd_tasks.tick(bot2, now=datetime(2026, 12, 12, 12, 0))
+    new_messages = captured2[before:]
+    check(
+        "مرة واحدة بس في اليوم",
+        not any("صباح الخير" in message for message in new_messages),
+        new_messages,
+    )
+
+    # البوت كان مقفول وقت الصبح: أول ما يفتح يبعت
+    cfg3 = fresh_cfg()
+    bot3, captured3 = make_bot(cfg3)
+    cmd_tasks.touch_chat(cfg3, 555)
+    cmd_tasks.tick(bot3, now=datetime(2026, 12, 12, 23, 0))
+    check("لو البوت كان مقفول الصبح بيبعت أول ما يفتح", any("صباح الخير" in m for m in captured3), captured3)
 
 
 def test_lab():
-    print("\n4) أسئلة عن المعمل (من قاعدة بيانات الكاشير)")
+    print("\n6) أسئلة عن المعمل (من قاعدة بيانات الكاشير)")
     cfg = fresh_cfg()
     build_pos_db(cfg["pos_db"])
 
@@ -248,7 +340,7 @@ def test_lab():
 
 
 def test_stock():
-    print("\n5) المخزون (من مشروع lab-inventory)")
+    print("\n7) المخزون (من مشروع lab-inventory)")
     cfg = fresh_cfg()
     build_inventory_db(cfg["inventory_db"])
 
@@ -262,7 +354,7 @@ def test_stock():
 
 
 def test_files():
-    print("\n6) الملفات")
+    print("\n8) الملفات")
     cfg = fresh_cfg()
     bot, captured = make_bot(cfg)
 
@@ -281,7 +373,7 @@ def test_files():
 
 
 def test_bot_dispatch():
-    print("\n7) البوت نفسه: توزيع الرسايل")
+    print("\n9) البوت نفسه: توزيع الرسايل")
     cfg = fresh_cfg()
     build_pos_db(cfg["pos_db"])
     bot, captured = make_bot(cfg)
@@ -290,10 +382,16 @@ def test_bot_dispatch():
     check("/start بيرحب", "أهلاً" in captured[-1])
 
     bot.handle_text(0, 0, "/help")
-    check("/help بيشرح الأوامر", "تذكيرات" in captured[-1] and "المعمل" in captured[-1])
+    check("/help بيشرح الأوامر", "تنظيم شغلك" in captured[-1] and "المعمل" in captured[-1])
 
-    bot.handle_text(0, 0, "فكرني بكرة 10")
-    check("رسالة تذكير طبيعية", "هفكرك" in captured[-1], captured[-1])
+    bot.handle_text(0, 0, "ضيف مهمة مراجعة المخزون بكرة 10")
+    check("إضافة مهمة من الشات", "ضفت المهمة" in captured[-1], captured[-1])
+
+    bot.handle_text(0, 0, "/today")
+    check("/today بيرد بقايمة اليوم", "مفيش مهام النهاردة" in captured[-1] or "شغلك النهاردة" in captured[-1], captured[-1])
+
+    bot.handle_text(0, 0, "فاضل إيه الأسبوع دا؟")
+    check("سؤال عن الأسبوع", "فاضل الأسبوع دا" in captured[-1], captured[-1])
 
     bot.handle_text(0, 0, "كام فاتورة النهاردة؟")
     check("سؤال عن المعمل", "فاتورة" in captured[-1], captured[-1])
@@ -312,7 +410,7 @@ def test_bot_dispatch():
     locked = fresh_cfg()
     locked["allowed_user_ids"] = [12345]
     bot2, captured2 = make_bot(locked)
-    bot2.handle_text(0, 999, "فكرني بكرة 10")
+    bot2.handle_text(0, 999, "ضيف مهمة حاجة بكرة")
     check("البوت بيرفض حساب مش مسموح", captured2 == [], captured2)
 
 
@@ -323,7 +421,9 @@ def main():
     for test in (
         test_numbers,
         test_time_parsing,
-        test_reminders,
+        test_tasks_add,
+        test_tasks_lists,
+        test_tasks_automatic,
         test_lab,
         test_stock,
         test_files,
