@@ -54,7 +54,8 @@ HELP_TEXT = (
     "3) ملفات\n"
     f"{cmd_files.HELP}\n\n"
     "4) أمر بتاعك انت\n"
-    "اكتب /mine — وتلاقي مكانه في ملف cmd_mine.py"
+    "اكتب /mine — وتلاقي مكانه في ملف cmd_mine.py\n\n"
+    "ولما تحتاج رقمك في تليجرام: /id"
 )
 
 
@@ -117,6 +118,13 @@ class Bot:
             return self.reply(chat_id, WELCOME)
         if low.startswith("/help") or norm in ("مساعده", "مساعدة"):
             return self.reply(chat_id, HELP_TEXT)
+        if low.startswith("/id"):
+            return self.reply(
+                chat_id,
+                f"رقمك في تليجرام: {user_id}\n"
+                f"رقم الشات: {chat_id}\n"
+                "حط الرقم الأول في allowed_user_ids في settings.json لو عايز البوت يرد عليك انت بس.",
+            )
         if low.startswith("/files"):
             return self.reply(chat_id, cmd_files.list_text(self.cfg))
         if low.startswith("/send"):

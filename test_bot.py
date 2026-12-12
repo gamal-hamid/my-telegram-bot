@@ -396,6 +396,9 @@ def test_bot_dispatch():
     bot.handle_text(0, 0, "كام فاتورة النهاردة؟")
     check("سؤال عن المعمل", "فاتورة" in captured[-1], captured[-1])
 
+    bot.handle_text(777, 999, "/id")
+    check("/id بيرد بالرقم", "999" in captured[-1] and "777" in captured[-1], captured[-1])
+
     bot.handle_text(0, 0, "/mine")
     check("الأمر الفاضي بيرد إنه فاضي", "لسه فاضي" in captured[-1], captured[-1])
 
